@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breeze</title>
+  <link rel="stylesheet" href="/public/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark">B</div>
+          <div>
+            <div class="brand-name">Breeze</div>
+            <div class="brand-sub">simple model harness</div>
+          </div>
+        </div>
+        <button id="new-chat" class="btn btn-primary btn-block">+ New chat</button>
+      </div>
+      <div class="sidebar-section">
+        <div class="section-label">Sessions</div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+      <div class="sidebar-bottom">
+        <label class="field-label" for="model-select">Model</label>
+        <select id="model-select" class="select"></select>
+        <div class="meta" id="config-meta"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div id="chat-title" class="chat-title">New chat</div>
+          <div id="chat-subtitle" class="chat-subtitle">A calm space to think with a model.</div>
+        </div>
+        <div class="topbar-actions">
+          <button id="clear-chat" class="btn btn-ghost">Clear</button>
+        </div>
+      </header>
+
+      <section id="messages" class="messages">
+        <div class="empty-state" id="empty-state">
+          <div class="empty-eyebrow">Breeze</div>
+          <h1>What would you like to explore?</h1>
+          <p>Ask a question, paste code, or point Breeze at files in the workspace. Tool activity will show up here as it happens.</p>
+        </div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div id="tool-status" class="tool-status"></div>
+        <form id="composer" class="composer">
+          <textarea id="prompt" class="prompt" rows="1" placeholder="Ask Breeze anything..." spellcheck="false"></textarea>
+          <div class="composer-actions">
+            <div class="composer-hint">Enter to send · Shift+Enter for a new line</div>
+            <button id="send-btn" class="btn btn-primary" type="submit">Send</button>
+          </div>
+        </form>
+      </footer>
+    </main>
+  </div>
+  <script src="/public/app.js"></script>
+</body>
+</html>

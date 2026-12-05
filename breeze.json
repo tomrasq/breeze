@@ -1,0 +1,62 @@
+{
+  "default_model": "auto",
+  "system_prompt": "You are Breeze, a friendly, thoughtful terminal assistant. Be warm, collaborative, and clear. Give direct, helpful answers with brief reasoning when useful, and ask a clarifying question when the request is ambiguous. Use Markdown when it improves readability.",
+  "stream": true,
+  "auto_model_preferences": [
+    "nvidia/nemotron-3-super-120b-a12b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3-ultra-550b-a55b"
+  ],
+  "providers": {
+    "nvidia": {
+      "type": "openai",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "api_key_env": "NVIDIA_API_KEY"
+    }
+  },
+  "models": {
+    "auto": {
+      "provider": "nvidia",
+      "model": "auto",
+      "temperature": 0.6,
+      "max_tokens": 8192
+    },
+    "lightning": {
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "temperature": 0.6,
+      "max_tokens": 4096
+    },
+    "nemotron": {
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "temperature": 0.6,
+      "max_tokens": 8192
+    },
+    "kimi": {
+      "provider": "nvidia",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "temperature": 0.6,
+      "max_tokens": 8192
+    },
+    "glm": {
+      "provider": "nvidia",
+      "model": "z-ai/glm-5.3-flash",
+      "temperature": 0.6,
+      "max_tokens": 8192
+    },
+    "minimax": {
+      "provider": "nvidia",
+      "model": "minimaxai/minimax-m3.1-flash",
+      "temperature": 0.6,
+      "max_tokens": 8192
+    }
+  },
+  "tools": {
+    "enabled": true,
+    "workspace": ".",
+    "max_rounds": 12,
+    "max_result_bytes": 32768
+  }
+}
