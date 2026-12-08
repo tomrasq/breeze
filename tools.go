@@ -15,6 +15,7 @@ import (
 
 type ToolExecutor struct {
 	workspace      string
+	safeFolders    []string
 	maxResultBytes int
 	ignore         []string
 }
@@ -30,6 +31,7 @@ func newToolExecutor(cfg *Config) *ToolExecutor {
 	}
 	return &ToolExecutor{
 		workspace:      workspace,
+		safeFolders:    cfg.Tools.SafeFolders,
 		maxResultBytes: cfg.toolsMaxResultBytes(),
 		ignore:         ignore,
 	}
@@ -85,6 +87,21 @@ func toolDefinitions() []ToolDef {
 				},
 			},
 		},
+		{
+			Type: "function",
+			Function: ToolFuncDef{
+				Name:        "write_file",
+				Description: "Create or overwrite a UTF-8 text file in the workspace. Safety: only works when the workspace is a git repository, the path is inside the workspace, not on the ignore list, and (when configured) inside one of the safe folders.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path":    map[string]any{"type": "string", "description": "Path to the file, relative to the workspace."},
+						"content": map[string]any{"type": "string", "description": "File content to write."},
+					},
+					"required": []string{"path", "content"},
+				},
+			},
+		},
 	}
 }
 
@@ -105,6 +122,8 @@ func (e *ToolExecutor) Execute(ctx context.Context, name string, arguments strin
 		result, err = e.listFiles(args)
 	case "search_files":
 		result, err = e.searchFiles(ctx, args)
+	case "write_file":
+		result, err = e.writeFile(args)
 	default:
 		return toolError(fmt.Sprintf("unknown tool %q", name))
 	}
@@ -398,6 +417,73 @@ func (e *ToolExecutor) searchFiles(ctx context.Context, args map[string]any) (st
 		return "(no matches)", nil
 	}
 	return strings.TrimRight(out.String(), "\n"), nil
+}
+
+func (e *ToolExecutor) writeFile(args map[string]any) (string, error) {
+	rel, err := stringArg(args, "path", true)
+	if err != nil {
+		return "", err
+	}
+	content, err := stringArg(args, "content", true)
+	if err != nil {
+		return "", err
+	}
+
+	// Require a git repository so any write is tracked and revertable.
+	if _, err := os.Stat(filepath.Join(e.workspace, ".git")); err != nil {
+		return "", fmt.Errorf("write_file is disabled: workspace %q is not a git repository", e.workspace)
+	}
+
+	root, clean, err := e.resolvePath(rel)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+
+	if e.isIgnored(clean) || e.isIgnored(clean+"/") {
+		return "", fmt.Errorf("path %q is not accessible", rel)
+	}
+
+	// Safe-folder allowlist: when configured, the target must live inside one
+	// of the listed folders (absolute, or relative to the workspace). This keeps
+	// file tools out of the root filesystem and home directory by default.
+	abs, err := filepath.Abs(filepath.Join(e.workspace, clean))
+	if err != nil {
+		return "", err
+	}
+	if !e.isAllowed(abs) {
+		return "", fmt.Errorf("path %q is outside the configured safe folders", rel)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return "", fmt.Errorf("mkdir %s: %w", rel, err)
+	}
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		return "", fmt.Errorf("write %s: %w", rel, err)
+	}
+	return fmt.Sprintf("wrote %d bytes to %s", len(content), rel), nil
+}
+
+// isAllowed reports whether abs is inside one of the configured safe folders.
+// When no safe folders are configured, anything inside the workspace is allowed.
+func (e *ToolExecutor) isAllowed(abs string) bool {
+	if len(e.safeFolders) == 0 {
+		return true
+	}
+	for _, folder := range e.safeFolders {
+		candidate := folder
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(e.workspace, candidate)
+		}
+		candidate, err := filepath.Abs(candidate)
+		if err != nil {
+			continue
+		}
+		if abs == candidate || strings.HasPrefix(abs, candidate+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *ToolExecutor) resolvePath(rel string) (*os.Root, string, error) {

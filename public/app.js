@@ -20,6 +20,11 @@
     chatTitle: document.getElementById('chat-title'),
     chatSubtitle: document.getElementById('chat-subtitle'),
     toolStatus: document.getElementById('tool-status'),
+    modal: document.getElementById('confirm-modal'),
+    modalTitle: document.getElementById('confirm-title'),
+    modalBody: document.getElementById('confirm-body'),
+    modalCancel: document.getElementById('confirm-cancel'),
+    modalOk: document.getElementById('confirm-ok'),
   };
 
   async function api(path, opts = {}) {
@@ -132,17 +137,41 @@
       codes.push(code);
       return `@@INLINECODE_${i}@@`;
     });
+    // Restore inline code placeholders BEFORE emphasis processing, so the
+    // bold/italic regexes cannot match across them and destroy them.
+    s = s.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
     s = s.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
     s = s.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
-    s = s.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
     return s;
   }
 
   function scrollToBottom() {
     el.messages.scrollTop = el.messages.scrollHeight;
+  }
+
+  function confirmDialog(title, body) {
+    el.modalTitle.textContent = title;
+    el.modalBody.textContent = body;
+    el.modal.hidden = false;
+    return new Promise((resolve) => {
+      const cleanup = (result) => {
+        el.modal.hidden = true;
+        el.modalCancel.onclick = null;
+        el.modalOk.onclick = null;
+        el.modal.querySelector('.modal-backdrop').onclick = null;
+        document.removeEventListener('keydown', onKey);
+        resolve(result);
+      };
+      const onKey = (e) => { if (e.key === 'Escape') cleanup(false); };
+      el.modalCancel.onclick = () => cleanup(false);
+      el.modalOk.onclick = () => cleanup(true);
+      el.modal.querySelector('.modal-backdrop').onclick = () => cleanup(false);
+      document.addEventListener('keydown', onKey);
+      el.modalOk.focus();
+    });
   }
 
   function setToolStatus(text) {
@@ -183,14 +212,48 @@
       return;
     }
     for (const s of state.sessions) {
-      const btn = document.createElement('button');
-      btn.className = 'session-item' + (s.id === state.currentSessionId ? ' active' : '');
-      btn.innerHTML = `
+      const item = document.createElement('div');
+      item.className = 'session-item' + (s.id === state.currentSessionId ? ' active' : '');
+
+      const main = document.createElement('button');
+      main.className = 'session-item-main';
+      main.style.background = 'transparent';
+      main.style.border = 'none';
+      main.style.padding = '0';
+      main.style.textAlign = 'left';
+      main.style.cursor = 'pointer';
+      main.innerHTML = `
         <div class="session-title">${escapeHtml(s.title || 'New chat')}</div>
         <div class="session-meta">${escapeHtml(s.model || '')}</div>
       `;
-      btn.onclick = () => selectSession(s.id);
-      el.sessionList.appendChild(btn);
+      main.onclick = () => selectSession(s.id);
+
+      const del = document.createElement('button');
+      del.className = 'session-delete';
+      del.type = 'button';
+      del.title = 'Delete chat';
+      del.setAttribute('aria-label', 'Delete chat');
+      del.textContent = '×';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        const ok = await confirmDialog('Delete chat?', `Delete "${s.title || 'New chat'}"? This cannot be undone.`);
+        if (!ok) return;
+        await api(`/api/sessions/${s.id}`, { method: 'DELETE' });
+        state.sessions = state.sessions.filter(x => x.id !== s.id);
+        if (state.currentSessionId === s.id) {
+          state.currentSessionId = state.sessions[0] ? state.sessions[0].id : null;
+        }
+        renderSessionList();
+        if (state.currentSessionId) {
+          await selectSession(state.currentSessionId);
+        } else {
+          renderMessages();
+        }
+      };
+
+      item.appendChild(main);
+      item.appendChild(del);
+      el.sessionList.appendChild(item);
     }
   }
 
@@ -223,11 +286,14 @@
     const wrap = document.createElement('article');
     wrap.className = `message ${msg.role}`;
     const who = msg.role === 'user' ? 'You' : 'Breeze';
+    const body = msg.role === 'assistant'
+      ? (msg.html || ('<pre>' + escapeHtml(msg.content || '') + '</pre>'))
+      : escapeHtml(msg.content || '');
     wrap.innerHTML = `
       <div class="message-header">
         <div class="message-role ${msg.role}">${who}</div>
       </div>
-      <div class="message-body">${msg.role === 'assistant' ? renderMarkdown(msg.content) : escapeHtml(msg.content)}</div>
+      <div class="message-body">${body}</div>
     `;
     return wrap;
   }
@@ -248,7 +314,7 @@
     return wrap;
   }
 
-  function renderStreamingAssistant(text) {
+  function renderStreamingAssistantHTML(html) {
     let node = el.messages.querySelector('.message.assistant.streaming');
     if (!node) {
       node = document.createElement('article');
@@ -274,13 +340,12 @@
     }
     const process = node.querySelector('.process-content');
     if (process) {
-      process.innerHTML = renderMarkdown(text);
-      // If user hasn't opened it, keep hidden; content is still there.
+      process.innerHTML = html || '';
     } else {
-      node.querySelector('.message-body').innerHTML = renderMarkdown(text);
+      node.querySelector('.message-body').innerHTML = html || '';
     }
     const label = node.querySelector('.working');
-    if (label) label.textContent = text ? 'Generating…' : 'Thinking…';
+    if (label) label.textContent = html ? 'Generating…' : 'Thinking…';
     scrollToBottom();
     return node;
   }
@@ -380,23 +445,56 @@
           const event = parseSSEFrame(frame);
           if (!event) continue;
 
-          if (event.event === 'delta') {
+          if (event.event === 'render') {
+            assistantText = event.data.html || '';
+            renderStreamingAssistantHTML(assistantText);
+          } else if (event.event === 'delta') {
             assistantText += event.data.text || '';
-            renderStreamingAssistant(assistantText);
+            renderStreamingAssistantHTML('<pre>' + escapeHtml(assistantText) + '</pre>');
           } else if (event.event === 'tool') {
             setToolStatus(`Using tool: ${event.data.name || ''} ${event.data.args || ''}`.trim());
           } else if (event.event === 'tool_result') {
             setToolStatus(`Tool ${event.data.name || ''} finished.`);
           } else if (event.event === 'reset') {
-            assistantText = '';
             const streaming = el.messages.querySelector('.message.assistant.streaming');
             if (streaming) {
-              const label = streaming.querySelector('.working');
               const process = streaming.querySelector('.process-content');
-              if (label) label.textContent = 'Working…';
-              if (process) process.innerHTML = '';
-              else streaming.querySelector('.message-body').innerHTML = '<span class="working">Working…</span>';
+              const hasText = assistantText && assistantText.trim() !== '';
+              if (hasText && process) {
+                // Preserve intermediate text as a visible assistant message.
+                streaming.classList.remove('streaming');
+                const body = streaming.querySelector('.message-body');
+                body.innerHTML = assistantText;
+                // Create a fresh streaming placeholder for the next round.
+                const placeholder = document.createElement('article');
+                placeholder.className = 'message assistant streaming';
+                placeholder.innerHTML = `
+                  <div class="message-header"><div class="message-role assistant">Breeze</div></div>
+                  <div class="message-body">
+                    <div class="thinking-row">
+                      <span class="working">Working…</span>
+                      <button class="toggle-process" type="button" aria-label="Show process" title="Show process">+</button>
+                    </div>
+                    <div class="process-content" hidden></div>
+                  </div>
+                `;
+                const toggle = placeholder.querySelector('.toggle-process');
+                const proc = placeholder.querySelector('.process-content');
+                toggle.addEventListener('click', () => {
+                  const open = proc.hasAttribute('hidden');
+                  if (open) { proc.removeAttribute('hidden'); toggle.textContent = '–'; toggle.title = 'Hide process'; }
+                  else { proc.setAttribute('hidden', ''); toggle.textContent = '+'; toggle.title = 'Show process'; }
+                });
+                el.messages.appendChild(placeholder);
+              } else {
+                const label = streaming.querySelector('.working');
+                const proc = streaming.querySelector('.process-content');
+                if (label) label.textContent = 'Working…';
+                if (proc) proc.innerHTML = '';
+                else streaming.querySelector('.message-body').innerHTML = '<span class="working">Working…</span>';
+              }
             }
+            assistantText = '';
           } else if (event.event === 'error') {
             throw new Error(event.data.error || 'Unknown error');
           } else if (event.event === 'done') {

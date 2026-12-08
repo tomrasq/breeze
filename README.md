@@ -211,15 +211,25 @@ No key is required when `api_key_env` is omitted.
 
 ## File tools
 
-Breeze can give the model read-only access to files in the current workspace. When
+Breeze can give the model access to files in the current workspace. When
 enabled, the model can call built-in tools to:
 
 - `read_file` — read a text file (with line numbers, optional offset/limit)
 - `list_files` — list files in the workspace (optional glob filter)
 - `search_files` — search for text across files
+- `write_file` — create or overwrite a UTF-8 text file in the workspace
 
 Tool access is confined to the workspace root (defaults to the current directory),
 blocks common sensitive files (`.env`, keys), and truncates large results.
+
+### Write tool safety
+
+`write_file` is gated behind the following checks before anything is written:
+
+1. **Git repository required** — the workspace must contain a `.git` directory, so every write is tracked and revertable.
+2. **Workspace confinement** — paths are resolved relative to the workspace and cannot escape it.
+3. **Ignore list** — files matching `tools.ignore` (defaults to `.git/**`, `.env`, `.*key`, etc.) cannot be written.
+4. **Safe folders** — when `tools.safe_folders` is configured, writes are further restricted to those directories (absolute paths, or relative to the workspace). Use this to keep tools out of the root filesystem and your home folder, e.g. limit writes to `~/dev`.
 
 Configure in `breeze.json`:
 
@@ -228,6 +238,7 @@ Configure in `breeze.json`:
   "tools": {
     "enabled": true,
     "workspace": ".",
+    "safe_folders": ["/home/tomrasq/dev"],
     "max_rounds": 12,
     "max_result_bytes": 32768,
     "ignore": [".git/**", ".env", ".env.*", "*.pem", "*.key"]

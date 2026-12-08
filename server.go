@@ -47,6 +47,7 @@ type WebSession struct {
 type ChatLog struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	HTML    string `json:"html,omitempty"`
 	Kind    string `json:"kind,omitempty"` // "tool" for tool activity
 	Name    string `json:"name,omitempty"`
 }
@@ -246,12 +247,24 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (ws *WebSession) withHTML() *WebSession {
+	copy := *ws
+	copy.Messages = make([]ChatLog, len(ws.Messages))
+	for i, m := range ws.Messages {
+		copy.Messages[i] = m
+		if m.Role == "assistant" && m.Kind == "" && m.Content != "" {
+			copy.Messages[i].HTML = renderMarkdownHTML(m.Content)
+		}
+	}
+	return &copy
+}
+
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := make([]*WebSession, 0, len(s.sessions))
 	for _, sess := range s.sessions {
-		list = append(list, sess)
+		list = append(list, sess.withHTML())
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].UpdatedAt.After(list[j].UpdatedAt) })
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": list})
@@ -296,18 +309,22 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sessions[id] = ws
 	s.saveSession(ws)
-	writeJSON(w, http.StatusCreated, ws)
+	writeJSON(w, http.StatusCreated, ws.withHTML())
 }
 
 func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	ws := s.sessions[r.PathValue("id")]
+	var out *WebSession
+	if ws != nil {
+		out = ws.withHTML()
+	}
 	s.mu.Unlock()
-	if ws == nil {
+	if out == nil {
 		http.NotFound(w, r)
 		return
 	}
-	writeJSON(w, http.StatusOK, ws)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
@@ -360,6 +377,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
 		http.Error(w, "prompt is required", http.StatusBadRequest)
+		return
+	}
+	if len(prompt) > 20000 {
+		http.Error(w, "prompt too long (max 20000 chars)", http.StatusBadRequest)
 		return
 	}
 
@@ -423,8 +444,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	userMessage := Message{Role: "user", Content: prompt}
 	base := sessionCopy.requestMessages(userMessage)
 
-	// Stream via a writer that emits SSE chunks.
-	sw := &sseWriter{send: func(text string) { sendEvent("delta", map[string]any{"text": text}) }}
+	// Stream via a writer that emits rendered HTML snapshots.
+	sw := &sseWriter{send: func(html string) { sendEvent("render", map[string]any{"html": html}) }}
 	content, toolMsgs, err := runChatWithEvents(r.Context(), provider, model, base, useStream, tools, executor, sw, sendEvent)
 	if err != nil {
 		sendEvent("error", map[string]any{"error": err.Error()})
@@ -434,15 +455,17 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	for _, m := range toolMsgs {
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			if strings.TrimSpace(m.Content) != "" {
+				ws.Messages = append(ws.Messages, ChatLog{Role: "assistant", Content: m.Content})
+			}
 			names := []string{}
 			for _, tc := range m.ToolCalls {
 				names = append(names, tc.Function.Name)
 			}
 			ws.Messages = append(ws.Messages, ChatLog{
-				Role:    "assistant",
-				Content: m.Content,
-				Kind:    "tool_call",
-				Name:    strings.Join(names, ", "),
+				Role: "assistant",
+				Kind: "tool_call",
+				Name: strings.Join(names, ", "),
 			})
 			sessionCopy.AddMessage(m)
 			continue
@@ -461,14 +484,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type sseWriter struct {
-	send func(string)
+	buf  strings.Builder
+	send func(html string)
 }
 
 func (w *sseWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 {
-		w.send(string(p))
+		w.buf.Write(p)
+		w.send(renderMarkdownHTML(w.buf.String()))
 	}
 	return len(p), nil
+}
+
+func (w *sseWriter) Reset() {
+	w.buf.Reset()
 }
 
 func runChatWithEvents(ctx context.Context, provider *Provider, model ModelConfig, messages []Message, stream bool, tools []ToolDef, executor *ToolExecutor, rawOut io.Writer, sendEvent func(string, any)) (string, []Message, error) {
@@ -502,6 +531,9 @@ func runChatWithEvents(ctx context.Context, provider *Provider, model ModelConfi
 		}
 
 		// Intermediate assistant text (if any) was streamed to the client; clear it before tool execution/final answer.
+		if sw, ok := rawOut.(*sseWriter); ok {
+			sw.Reset()
+		}
 		sendEvent("reset", map[string]any{})
 
 		assistantMsg := Message{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls}

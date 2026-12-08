@@ -9,9 +9,9 @@
   --text-faint: #8a857f;
   --line: #dddad3;
   --line-light: #e8e5df;
-  --accent: #c96f4a;
-  --accent-soft: #f4e7e1;
-  --accent-text: #a84f2d;
+  --accent: #a6846c;
+  --accent-soft: #efe8e1;
+  --accent-text: #8c6a54;
   --shadow: 0 1px 2px rgba(0,0,0,0.04), 0 6px 16px rgba(0,0,0,0.03);
   --radius: 14px;
   --radius-sm: 10px;
@@ -90,6 +90,10 @@ button { cursor: pointer; }
   background: transparent;
   text-align: left;
   width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 .session-item:hover { background: var(--bg-muted); }
 .session-item.active {
@@ -97,6 +101,7 @@ button { cursor: pointer; }
   border-color: var(--line);
   box-shadow: var(--shadow);
 }
+.session-item-main { min-width: 0; flex: 1; }
 .session-title {
   font-size: 14px;
   font-weight: 500;
@@ -104,6 +109,25 @@ button { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.session-delete {
+  opacity: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  flex: 0 0 auto;
+}
+.session-item:hover .session-delete,
+.session-item:focus-within .session-delete { opacity: 1; }
+.session-delete:hover { background: #efe3df; color: #a84f2d; }
 .session-meta {
   font-size: 12px;
   color: var(--text-muted);
@@ -158,11 +182,46 @@ button { cursor: pointer; }
   color: #fff;
   border-color: var(--accent);
 }
-.btn-primary:hover { background: #bb6340; border-color: #bb6340; }
+.btn-primary:hover { background: #96755f; border-color: #96755f; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
 .btn-ghost:hover { background: var(--bg-muted); color: var(--text); }
 .btn-block { width: 100%; }
 .btn:disabled { opacity: 0.6; cursor: default; }
+.btn-danger {
+  background: #b85c5c;
+  color: #fff;
+  border-color: #b85c5c;
+}
+.btn-danger:hover { background: #a64e4e; border-color: #a64e4e; }
+
+/* Modal */
+.modal[hidden] { display: none !important; }
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(47,45,42,0.28);
+}
+.modal-card {
+  position: relative;
+  width: min(420px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+  padding: 20px;
+}
+.modal-title { font-size: 17px; font-weight: 600; margin-bottom: 8px; }
+.modal-body { font-size: 14px; color: var(--text-muted); line-height: 1.6; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 
 /* Main */
 .main {

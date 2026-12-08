@@ -56,6 +56,7 @@
   "tools": {
     "enabled": true,
     "workspace": ".",
+    "safe_folders": ["/home/tomrasq/dev"],
     "max_rounds": 12,
     "max_result_bytes": 32768
   }

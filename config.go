@@ -26,6 +26,7 @@ type Config struct {
 type ToolsConfig struct {
 	Enabled        *bool    `json:"enabled,omitempty"`
 	Workspace      string   `json:"workspace,omitempty"`
+	SafeFolders    []string `json:"safe_folders,omitempty"`
 	MaxRounds      int      `json:"max_rounds,omitempty"`
 	MaxResultBytes int      `json:"max_result_bytes,omitempty"`
 	Ignore         []string `json:"ignore,omitempty"`
