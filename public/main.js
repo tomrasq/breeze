@@ -8,6 +8,7 @@
 
   const el = {
     sessionList: document.getElementById('session-list'),
+    messagesScroll: document.getElementById('messages-scroll'),
     messages: document.getElementById('messages'),
     empty: document.getElementById('empty-state'),
     composer: document.getElementById('composer'),
@@ -50,106 +51,9 @@
       .replace(/'/g, '&#39;');
   }
 
-  function renderMarkdown(text) {
-    if (!text) return '';
-    const codeBlocks = [];
-    let s = String(text).replace(/\r\n/g, '\n');
-    s = s.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-      const i = codeBlocks.length;
-      codeBlocks.push({ lang: (lang || '').trim(), code });
-      return `\n@@CODEBLOCK_${i}@@\n`;
-    });
-
-    const lines = s.split('\n');
-    let out = '';
-    let inList = null; // 'ul' | 'ol'
-    let para = [];
-
-    function flushPara() {
-      if (para.length) {
-        out += '<p>' + inline(para.join(' ')) + '</p>';
-        para = [];
-      }
-    }
-    function closeList() {
-      if (inList) { out += `</${inList}>`; inList = null; }
-    }
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      const codeMatch = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
-      if (codeMatch) {
-        flushPara(); closeList();
-        const block = codeBlocks[Number(codeMatch[1])];
-        const langClass = block.lang ? ` class="lang-${escapeHtml(block.lang)}"` : '';
-        out += `<pre><code${langClass}>${escapeHtml(block.code.replace(/\n$/, ''))}</code></pre>`;
-        continue;
-      }
-      if (!trimmed) { flushPara(); closeList(); continue; }
-
-      const heading = line.match(/^(#{1,3})\s+(.+)$/);
-      if (heading) {
-        flushPara(); closeList();
-        const level = heading[1].length;
-        out += `<h${level}>${inline(heading[2].trim())}</h${level}>`;
-        continue;
-      }
-
-      const ul = line.match(/^\s*[-*]\s+(.+)$/);
-      if (ul) {
-        flushPara();
-        if (inList !== 'ul') { closeList(); out += '<ul>'; inList = 'ul'; }
-        out += `<li>${inline(ul[1])}</li>`;
-        continue;
-      }
-      const ol = line.match(/^\s*\d+\.\s+(.+)$/);
-      if (ol) {
-        flushPara();
-        if (inList !== 'ol') { closeList(); out += '<ol>'; inList = 'ol'; }
-        out += `<li>${inline(ol[1])}</li>`;
-        continue;
-      }
-      const quote = line.match(/^>\s?(.*)$/);
-      if (quote) {
-        flushPara(); closeList();
-        out += `<blockquote><p>${inline(quote[1])}</p></blockquote>`;
-        continue;
-      }
-      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-        flushPara(); closeList();
-        out += '<hr>';
-        continue;
-      }
-
-      closeList();
-      para.push(trimmed);
-    }
-    flushPara(); closeList();
-    return out;
-  }
-
-  function inline(text) {
-    let s = escapeHtml(text);
-    const codes = [];
-    s = s.replace(/`([^`]+)`/g, (_, code) => {
-      const i = codes.length;
-      codes.push(code);
-      return `@@INLINECODE_${i}@@`;
-    });
-    // Restore inline code placeholders BEFORE emphasis processing, so the
-    // bold/italic regexes cannot match across them and destroy them.
-    s = s.replace(/@@INLINECODE_(\d+)@@/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-    s = s.replace(/(^|[^_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
-    return s;
-  }
-
   function scrollToBottom() {
-    el.messages.scrollTop = el.messages.scrollHeight;
+    const scroller = el.messagesScroll || el.messages;
+    scroller.scrollTop = scroller.scrollHeight;
   }
 
   function confirmDialog(title, body) {
@@ -205,31 +109,27 @@
     el.sessionList.innerHTML = '';
     if (!state.sessions.length) {
       const empty = document.createElement('div');
-      empty.className = 'session-meta';
-      empty.style.padding = '8px';
+      empty.className = 'px-2 py-2 text-xs text-ink-faint';
       empty.textContent = 'No chats yet.';
       el.sessionList.appendChild(empty);
       return;
     }
     for (const s of state.sessions) {
+      const active = s.id === state.currentSessionId;
       const item = document.createElement('div');
-      item.className = 'session-item' + (s.id === state.currentSessionId ? ' active' : '');
+      item.className = 'session-item group flex w-full items-start justify-between gap-2 rounded-[10px] border px-2.5 py-2.5 text-left ' +
+        (active ? 'border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_16px_rgba(0,0,0,0.03)]' : 'border-transparent bg-transparent hover:bg-muted');
 
       const main = document.createElement('button');
-      main.className = 'session-item-main';
-      main.style.background = 'transparent';
-      main.style.border = 'none';
-      main.style.padding = '0';
-      main.style.textAlign = 'left';
-      main.style.cursor = 'pointer';
+      main.className = 'min-w-0 flex-1 bg-transparent p-0 text-left';
       main.innerHTML = `
-        <div class="session-title">${escapeHtml(s.title || 'New chat')}</div>
-        <div class="session-meta">${escapeHtml(s.model || '')}</div>
+        <div class="truncate text-sm font-medium text-ink">${escapeHtml(s.title || 'New chat')}</div>
+        <div class="mt-0.5 truncate text-xs text-ink-muted">${escapeHtml(s.model || '')}</div>
       `;
       main.onclick = () => selectSession(s.id);
 
       const del = document.createElement('button');
-      del.className = 'session-delete';
+      del.className = 'session-delete inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-transparent p-0 text-base leading-none text-ink-faint hover:bg-[#efe3df] hover:text-[#a84f2d]';
       del.type = 'button';
       del.title = 'Delete chat';
       del.setAttribute('aria-label', 'Delete chat');
@@ -284,65 +184,72 @@
 
   function renderMessage(msg) {
     const wrap = document.createElement('article');
-    wrap.className = `message ${msg.role}`;
+    wrap.className = msg.role === 'user'
+      ? 'mb-7 ml-auto max-w-[min(780px,85%)]'
+      : 'mb-7 max-w-[820px]';
     const who = msg.role === 'user' ? 'You' : 'Breeze';
     const body = msg.role === 'assistant'
-      ? (msg.html || ('<pre>' + escapeHtml(msg.content || '') + '</pre>'))
-      : escapeHtml(msg.content || '');
+      ? `<div class="prose px-0.5 py-0.5">${msg.html || ('<pre>' + escapeHtml(msg.content || '') + '</pre>')}</div>`
+      : `<div class="whitespace-pre-wrap rounded-2xl rounded-br-md border border-[#e5e1da] bg-[#eceae5] px-4 py-3.5 text-[15px] leading-[1.7]">${escapeHtml(msg.content || '')}</div>`;
     wrap.innerHTML = `
-      <div class="message-header">
-        <div class="message-role ${msg.role}">${who}</div>
+      <div class="mb-2 flex items-center gap-2.5">
+        <div class="text-[13px] font-semibold ${msg.role === 'user' ? 'text-ink-muted' : 'text-accent'}">${who}</div>
       </div>
-      <div class="message-body">${body}</div>
+      ${body}
     `;
     return wrap;
   }
 
   function renderToolBlock(msg) {
     const wrap = document.createElement('div');
-    wrap.className = 'tool-block';
+    wrap.className = 'my-2 mb-3 max-w-[820px]';
     const name = msg.name || 'tool';
     const label = msg.role === 'tool' ? `Tool result: ${name}` : `Tool call: ${name}`;
     const body = msg.content || '(no content)';
     const openAttr = (body.length < 500 && msg.role !== 'tool') ? ' open' : '';
     wrap.innerHTML = `
-      <details class="tool-details"${openAttr}>
-        <summary>${escapeHtml(label)}</summary>
-        <div class="tool-body">${escapeHtml(body)}</div>
+      <details class="overflow-hidden rounded-[10px] border border-line-light bg-[#fbfaf8]"${openAttr}>
+        <summary class="cursor-pointer select-none list-none px-3 py-2.5 text-[13px] text-ink-muted hover:text-ink">${escapeHtml(label)}</summary>
+        <div class="whitespace-pre-wrap border-t border-line-light px-3 pb-3 pt-3 font-mono text-xs leading-[1.6] text-[#5e5a55]">${escapeHtml(body)}</div>
       </details>
     `;
     return wrap;
   }
 
+  function makeStreamingNode() {
+    const node = document.createElement('article');
+    node.className = 'message assistant streaming mb-7 max-w-[820px]';
+    node.innerHTML = `
+      <div class="mb-2 flex items-center gap-2.5"><div class="text-[13px] font-semibold text-accent">Breeze</div></div>
+      <div class="message-body px-0.5 py-0.5">
+        <div class="flex items-center gap-2.5">
+          <span class="working text-ink-faint italic">Thinking…</span>
+          <button class="toggle-process inline-flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface p-0 text-[13px] leading-none text-ink-muted hover:bg-muted hover:text-ink" type="button" aria-label="Show process" title="Show process">+</button>
+        </div>
+        <div class="process-content mt-2.5 border-t border-dashed border-line-light pt-2.5 text-sm text-ink-muted" hidden></div>
+      </div>
+    `;
+    const toggle = node.querySelector('.toggle-process');
+    const process = node.querySelector('.process-content');
+    toggle.addEventListener('click', () => {
+      const open = process.hasAttribute('hidden');
+      if (open) { process.removeAttribute('hidden'); toggle.textContent = '–'; toggle.title = 'Hide process'; }
+      else { process.setAttribute('hidden', ''); toggle.textContent = '+'; toggle.title = 'Show process'; }
+    });
+    return node;
+  }
+
   function renderStreamingAssistantHTML(html) {
     let node = el.messages.querySelector('.message.assistant.streaming');
     if (!node) {
-      node = document.createElement('article');
-      node.className = 'message assistant streaming';
-      node.innerHTML = `
-        <div class="message-header"><div class="message-role assistant">Breeze</div></div>
-        <div class="message-body">
-          <div class="thinking-row">
-            <span class="working">Thinking…</span>
-            <button class="toggle-process" type="button" aria-label="Show process" title="Show process">+</button>
-          </div>
-          <div class="process-content" hidden></div>
-        </div>
-      `;
-      const toggle = node.querySelector('.toggle-process');
-      const process = node.querySelector('.process-content');
-      toggle.addEventListener('click', () => {
-        const open = process.hasAttribute('hidden');
-        if (open) { process.removeAttribute('hidden'); toggle.textContent = '–'; toggle.title = 'Hide process'; }
-        else { process.setAttribute('hidden', ''); toggle.textContent = '+'; toggle.title = 'Show process'; }
-      });
+      node = makeStreamingNode();
       el.messages.appendChild(node);
     }
     const process = node.querySelector('.process-content');
     if (process) {
-      process.innerHTML = html || '';
+      process.innerHTML = html ? `<div class="prose">${html}</div>` : '';
     } else {
-      node.querySelector('.message-body').innerHTML = html || '';
+      node.querySelector('.message-body').innerHTML = html ? `<div class="prose">${html}</div>` : '';
     }
     const label = node.querySelector('.working');
     if (label) label.textContent = html ? 'Generating…' : 'Thinking…';
@@ -356,7 +263,6 @@
     const sess = await api(`/api/sessions/${id}`);
     const idx = state.sessions.findIndex(s => s.id === id);
     if (idx >= 0) state.sessions[idx] = sess;
-    // sync model select
     if (sess.model) el.modelSelect.value = sess.model;
     renderMessages();
   }
@@ -376,7 +282,6 @@
     if (state.currentSessionId) return currentSession();
     return createSession();
   }
-
   async function sendPrompt() {
     const prompt = el.prompt.value.trim();
     if (!prompt || state.sending) return;
@@ -396,25 +301,7 @@
     renderSessionList();
     renderMessages();
     // Show immediate placeholder so the response never "disappears".
-    const placeholder = document.createElement('article');
-    placeholder.className = 'message assistant streaming';
-    placeholder.innerHTML = `
-      <div class="message-header"><div class="message-role assistant">Breeze</div></div>
-      <div class="message-body">
-        <div class="thinking-row">
-          <span class="working">Thinking…</span>
-          <button class="toggle-process" type="button" aria-label="Show process" title="Show process">+</button>
-        </div>
-        <div class="process-content" hidden></div>
-      </div>
-    `;
-    const toggle = placeholder.querySelector('.toggle-process');
-    const process = placeholder.querySelector('.process-content');
-    toggle.addEventListener('click', () => {
-      const open = process.hasAttribute('hidden');
-      if (open) { process.removeAttribute('hidden'); toggle.textContent = '–'; toggle.title = 'Hide process'; }
-      else { process.setAttribute('hidden', ''); toggle.textContent = '+'; toggle.title = 'Show process'; }
-    });
+    const placeholder = makeStreamingNode();
     el.messages.appendChild(placeholder);
     scrollToBottom();
 
@@ -464,34 +351,16 @@
                 // Preserve intermediate text as a visible assistant message.
                 streaming.classList.remove('streaming');
                 const body = streaming.querySelector('.message-body');
-                body.innerHTML = assistantText;
+                body.innerHTML = `<div class="prose">${assistantText}</div>`;
                 // Create a fresh streaming placeholder for the next round.
-                const placeholder = document.createElement('article');
-                placeholder.className = 'message assistant streaming';
-                placeholder.innerHTML = `
-                  <div class="message-header"><div class="message-role assistant">Breeze</div></div>
-                  <div class="message-body">
-                    <div class="thinking-row">
-                      <span class="working">Working…</span>
-                      <button class="toggle-process" type="button" aria-label="Show process" title="Show process">+</button>
-                    </div>
-                    <div class="process-content" hidden></div>
-                  </div>
-                `;
-                const toggle = placeholder.querySelector('.toggle-process');
-                const proc = placeholder.querySelector('.process-content');
-                toggle.addEventListener('click', () => {
-                  const open = proc.hasAttribute('hidden');
-                  if (open) { proc.removeAttribute('hidden'); toggle.textContent = '–'; toggle.title = 'Hide process'; }
-                  else { proc.setAttribute('hidden', ''); toggle.textContent = '+'; toggle.title = 'Show process'; }
-                });
-                el.messages.appendChild(placeholder);
+                const next = makeStreamingNode();
+                next.querySelector('.working').textContent = 'Working…';
+                el.messages.appendChild(next);
               } else {
                 const label = streaming.querySelector('.working');
                 const proc = streaming.querySelector('.process-content');
                 if (label) label.textContent = 'Working…';
                 if (proc) proc.innerHTML = '';
-                else streaming.querySelector('.message-body').innerHTML = '<span class="working">Working…</span>';
               }
             }
             assistantText = '';
@@ -588,6 +457,6 @@
   }
 
   init().catch(err => {
-    el.messages.innerHTML = `<div class="empty-state"><p>Failed to load Breeze UI: ${escapeHtml(err.message)}</p></div>`;
+    el.messages.innerHTML = `<div class="mx-auto mt-[8vh] max-w-[620px] px-2 py-5"><p class="text-sm text-ink-muted">Failed to load Breeze UI: ${escapeHtml(err.message)}</p></div>`;
   });
 })();

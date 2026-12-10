@@ -218,6 +218,7 @@ enabled, the model can call built-in tools to:
 - `list_files` — list files in the workspace (optional glob filter)
 - `search_files` — search for text across files
 - `write_file` — create or overwrite a UTF-8 text file in the workspace
+- `web_fetch` — fetch a public `http/https` URL and return readable text (disabled by default; enable with `tools.web_enabled`)
 
 Tool access is confined to the workspace root (defaults to the current directory),
 blocks common sensitive files (`.env`, keys), and truncates large results.
@@ -237,6 +238,7 @@ Configure in `breeze.json`:
 {
   "tools": {
     "enabled": true,
+    "web_enabled": false,
     "workspace": ".",
     "safe_folders": ["/home/tomrasq/dev"],
     "max_rounds": 12,
@@ -246,16 +248,43 @@ Configure in `breeze.json`:
 }
 ```
 
-Set `"enabled": false` to disable tool calls.
+Set `"enabled": false` to disable tool calls. Set `"web_enabled": true` to allow the `web_fetch` tool (it blocks localhost/private-network addresses, limits redirects/size, and only supports `http/https`).
 
 ## Web UI
 
 `breeze serve` starts a small local web interface (bound to `127.0.0.1` by default).
 It uses the same config, providers, models, and read-only tools as the CLI.
 
+```bash
+./breeze serve
+# or
+./breeze serve --addr 127.0.0.1:7331
+```
+
 - Backend: Go HTTP server + SSE streaming (`server.go`)
-- Frontend: vanilla JS + hand-rolled CSS (`public/`, `views/`)
+- Frontend: vanilla JS + Tailwind CSS (`assets/` source, `public/` built, `views/` templates)
 - Assets are embedded into the binary with `go:embed`
+- Sessions persist under `~/.config/breeze/sessions/`
+
+### Frontend assets (Tailwind, no Node)
+
+Source files live in `assets/` and compiled files are served from `public/` (same names):
+
+- `assets/css/style.css` -> `public/style.css`
+- `assets/js/main.js` -> `public/main.js`
+
+Build once (uses the standalone Tailwind CLI in `bin/tailwindcss`):
+
+```bash
+./bin/tailwindcss -i ./assets/css/style.css -o ./public/style.css --minify
+cp ./assets/js/main.js ./public/main.js
+```
+
+Dev mode (serves files from disk, auto-starts Tailwind watch when `bin/tailwindcss` is present, and live-reloads the browser):
+
+```bash
+./breeze serve --dev
+```
 
 ## Current scope
 

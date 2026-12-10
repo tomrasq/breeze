@@ -24,12 +24,17 @@ type Config struct {
 }
 
 type ToolsConfig struct {
-	Enabled        *bool    `json:"enabled,omitempty"`
-	Workspace      string   `json:"workspace,omitempty"`
-	SafeFolders    []string `json:"safe_folders,omitempty"`
-	MaxRounds      int      `json:"max_rounds,omitempty"`
-	MaxResultBytes int      `json:"max_result_bytes,omitempty"`
-	Ignore         []string `json:"ignore,omitempty"`
+	Enabled            *bool    `json:"enabled,omitempty"`
+	WebEnabled         *bool    `json:"web_enabled,omitempty"`
+	WebSearchEnabled   *bool    `json:"web_search_enabled,omitempty"`
+	WebSearchBaseURL   string   `json:"web_search_base_url,omitempty"`
+	WebSearchAPIKey    string   `json:"web_search_api_key,omitempty"`
+	WebSearchAPIKeyEnv string   `json:"web_search_api_key_env,omitempty"`
+	Workspace          string   `json:"workspace,omitempty"`
+	SafeFolders        []string `json:"safe_folders,omitempty"`
+	MaxRounds          int      `json:"max_rounds,omitempty"`
+	MaxResultBytes     int      `json:"max_result_bytes,omitempty"`
+	Ignore             []string `json:"ignore,omitempty"`
 }
 
 type ProviderConfig struct {
@@ -123,6 +128,10 @@ func defaultConfigJSON() string {
   "context_chars": 120000,
   "tools": {
     "enabled": true,
+    "web_enabled": false,
+    "web_search_enabled": false,
+    "web_search_base_url": "https://api.search.tinyfish.ai",
+    "web_search_api_key_env": "TINYFISH_API_KEY",
     "workspace": ".",
     "max_rounds": 12,
     "max_result_bytes": 32768
@@ -227,6 +236,32 @@ func (c *Config) streamEnabled() bool {
 
 func (c *Config) toolsEnabled() bool {
 	return c.Tools.Enabled == nil || *c.Tools.Enabled
+}
+
+func (c *Config) webToolsEnabled() bool {
+	return c.Tools.WebEnabled != nil && *c.Tools.WebEnabled
+}
+
+func (c *Config) webSearchEnabled() bool {
+	return c.Tools.WebSearchEnabled != nil && *c.Tools.WebSearchEnabled
+}
+
+func (c *Config) webSearchBaseURL() string {
+	if strings.TrimSpace(c.Tools.WebSearchBaseURL) == "" {
+		return "https://api.search.tinyfish.ai"
+	}
+	return strings.TrimRight(strings.TrimSpace(c.Tools.WebSearchBaseURL), "/")
+}
+
+func (c *Config) webSearchAPIKey() string {
+	if c.Tools.WebSearchAPIKey != "" {
+		return c.Tools.WebSearchAPIKey
+	}
+	env := c.Tools.WebSearchAPIKeyEnv
+	if env == "" {
+		env = "TINYFISH_API_KEY"
+	}
+	return os.Getenv(env)
 }
 
 func (c *Config) toolsWorkspace() string {

@@ -14,10 +14,14 @@ import (
 )
 
 type ToolExecutor struct {
-	workspace      string
-	safeFolders    []string
-	maxResultBytes int
-	ignore         []string
+	workspace         string
+	safeFolders       []string
+	maxResultBytes    int
+	ignore            []string
+	webEnabled        bool
+	webSearchEnabled  bool
+	webSearchBaseURL  string
+	webSearchAPIKey   string
 }
 
 func newToolExecutor(cfg *Config) *ToolExecutor {
@@ -30,15 +34,19 @@ func newToolExecutor(cfg *Config) *ToolExecutor {
 		ignore = []string{".git/**", ".env", ".env.*", "*.pem", "*.key"}
 	}
 	return &ToolExecutor{
-		workspace:      workspace,
-		safeFolders:    cfg.Tools.SafeFolders,
-		maxResultBytes: cfg.toolsMaxResultBytes(),
-		ignore:         ignore,
+		workspace:        workspace,
+		safeFolders:      cfg.Tools.SafeFolders,
+		maxResultBytes:   cfg.toolsMaxResultBytes(),
+		ignore:           ignore,
+		webEnabled:       cfg.webToolsEnabled(),
+		webSearchEnabled: cfg.webSearchEnabled(),
+		webSearchBaseURL: cfg.webSearchBaseURL(),
+		webSearchAPIKey:  cfg.webSearchAPIKey(),
 	}
 }
 
-func toolDefinitions() []ToolDef {
-	return []ToolDef{
+func toolDefinitions(webEnabled bool, webSearchEnabled bool) []ToolDef {
+	defs := []ToolDef{
 		{
 			Type: "function",
 			Function: ToolFuncDef{
@@ -103,6 +111,47 @@ func toolDefinitions() []ToolDef {
 			},
 		},
 	}
+	if webEnabled {
+		defs = append(defs, ToolDef{
+			Type: "function",
+			Function: ToolFuncDef{
+				Name:        "web_fetch",
+				Description: "Fetch a public web page over HTTP/HTTPS and return readable text content. Use this to read documentation or web pages. Local/private network addresses are blocked.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"url":       map[string]any{"type": "string", "description": "The HTTP or HTTPS URL to fetch."},
+						"max_bytes": map[string]any{"type": "integer", "description": "Maximum response bytes to read. Defaults to 65536."},
+					},
+					"required": []string{"url"},
+				},
+			},
+		})
+	}
+	if webSearchEnabled {
+		defs = append(defs, ToolDef{
+			Type: "function",
+			Function: ToolFuncDef{
+				Name:        "web_search",
+				Description: "Search the web and return ranked results (titles, URLs, snippets). Use this to find relevant pages, then use web_fetch to read a specific result.",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query":           map[string]any{"type": "string", "description": "Search query."},
+						"purpose":         map[string]any{"type": "string", "description": "Optional short description of why you are searching (improves ranking)."},
+						"location":        map[string]any{"type": "string", "description": "Optional country code for geo-targeted results (e.g. US, BR)."},
+						"language":        map[string]any{"type": "string", "description": "Optional language code (e.g. en, pt)."},
+						"domain_type":     map[string]any{"type": "string", "description": "Optional: web (default), news, or research_paper."},
+						"include_domains": map[string]any{"type": "string", "description": "Optional comma-separated domains to restrict results to."},
+						"exclude_domains": map[string]any{"type": "string", "description": "Optional comma-separated domains to exclude."},
+						"max_results":     map[string]any{"type": "integer", "description": "Maximum number of results to return. Defaults to 5, max 10."},
+					},
+					"required": []string{"query"},
+				},
+			},
+		})
+	}
+	return defs
 }
 
 func (e *ToolExecutor) Execute(ctx context.Context, name string, arguments string) string {
@@ -124,6 +173,10 @@ func (e *ToolExecutor) Execute(ctx context.Context, name string, arguments strin
 		result, err = e.searchFiles(ctx, args)
 	case "write_file":
 		result, err = e.writeFile(args)
+	case "web_fetch":
+		result, err = e.webFetch(ctx, args)
+	case "web_search":
+		result, err = e.webSearch(ctx, args)
 	default:
 		return toolError(fmt.Sprintf("unknown tool %q", name))
 	}

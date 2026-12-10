@@ -55,6 +55,10 @@
   },
   "tools": {
     "enabled": true,
+    "web_enabled": true,
+    "web_search_enabled": true,
+    "web_search_base_url": "https://api.search.tinyfish.ai",
+    "web_search_api_key_env": "TINYFISH_API_KEY",
     "workspace": ".",
     "safe_folders": ["/home/tomrasq/dev"],
     "max_rounds": 12,

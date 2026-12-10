@@ -126,7 +126,7 @@ func run() error {
 	var tools []ToolDef
 	var executor *ToolExecutor
 	if cfg.toolsEnabled() {
-		tools = toolDefinitions()
+		tools = toolDefinitions(cfg.webToolsEnabled(), cfg.webSearchEnabled())
 		executor = newToolExecutor(cfg)
 	}
 

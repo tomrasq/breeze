@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -10,10 +12,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -32,6 +37,7 @@ type Server struct {
 	nextID     int
 	templates  *template.Template
 	sessionDir string
+	dev        bool
 }
 
 type WebSession struct {
@@ -55,6 +61,7 @@ type ChatLog struct {
 func runServe(args []string) error {
 	addr := "127.0.0.1:7331"
 	configPath := ""
+	dev := false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--addr", "-addr":
@@ -67,6 +74,8 @@ func runServe(args []string) error {
 				i++
 				configPath = args[i]
 			}
+		case "--dev":
+			dev = true
 		default:
 			if strings.HasPrefix(args[i], "--addr=") {
 				addr = strings.TrimPrefix(args[i], "--addr=")
@@ -89,7 +98,7 @@ func runServe(args []string) error {
 		return fmt.Errorf("unknown default model %q", modelName)
 	}
 
-	tmpl, err := template.ParseFS(viewsFS, "views/*.html")
+	tmpl, err := parseTemplates(dev)
 	if err != nil {
 		return fmt.Errorf("parse templates: %w", err)
 	}
@@ -101,6 +110,7 @@ func runServe(args []string) error {
 		sessions:   map[string]*WebSession{},
 		templates:  tmpl,
 		sessionDir: defaultSessionDir(),
+		dev:        dev,
 	}
 	s.loadSessionsFromDisk()
 
@@ -113,25 +123,155 @@ func runServe(args []string) error {
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.handleDeleteSession)
 	mux.HandleFunc("POST /api/sessions/{id}/clear", s.handleClearSession)
 	mux.HandleFunc("POST /api/sessions/{id}/chat", s.handleChat)
-
-	staticContent, err := fs.Sub(publicFS, "public")
-	if err != nil {
-		return fmt.Errorf("static fs: %w", err)
+	if dev {
+		mux.HandleFunc("GET /__dev_reload", s.handleDevReload)
 	}
-	mux.Handle("GET /public/", http.StripPrefix("/public/", http.FileServer(http.FS(staticContent))))
+
+	if dev {
+		mux.Handle("GET /public/", http.StripPrefix("/public/", withNoCacheHeaders(devPublicHandler())))
+	} else {
+		staticContent, err := fs.Sub(publicFS, "public")
+		if err != nil {
+			return fmt.Errorf("static fs: %w", err)
+		}
+		mux.Handle("GET /public/", http.StripPrefix("/public/", withNoCacheHeaders(http.FileServer(http.FS(staticContent)))))
+	}
 
 	fmt.Fprintf(os.Stderr, "Breeze web UI listening on http://%s\n", addr)
 	fmt.Fprintf(os.Stderr, "Config: %s\n", path)
-	return http.ListenAndServe(addr, withNoCache(mux))
+
+	httpSrv := &http.Server{Addr: addr, Handler: mux}
+
+	if dev {
+		fmt.Fprintln(os.Stderr, "Dev mode: serving assets from disk with live reload")
+		stopTailwind, err := startTailwindWatch()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Tailwind watch not started: %v\n", err)
+		} else if stopTailwind != nil {
+			defer stopTailwind()
+		}
+
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			<-sigCh
+			if stopTailwind != nil {
+				stopTailwind()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = httpSrv.Shutdown(ctx)
+		}()
+	}
+
+	err = httpSrv.ListenAndServe()
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
 }
 
-func withNoCache(next http.Handler) http.Handler {
+func parseTemplates(dev bool) (*template.Template, error) {
+	if dev {
+		return template.ParseFiles("views/index.html")
+	}
+	return template.ParseFS(viewsFS, "views/*.html")
+}
+
+func withNoCacheHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/public/") {
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func devPublicHandler() http.Handler {
+	public := http.FileServer(http.Dir("public"))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// In dev, prefer source JS so edits are visible without a copy step.
+		if r.URL.Path == "/main.js" {
+			if _, err := os.Stat("assets/js/main.js"); err == nil {
+				http.ServeFile(w, r, "assets/js/main.js")
+				return
+			}
+		}
+		public.ServeHTTP(w, r)
+	})
+}
+
+func startTailwindWatch() (func(), error) {
+	bin := "./bin/tailwindcss"
+	if _, err := os.Stat(bin); err != nil {
+		return nil, fmt.Errorf("%s not found", bin)
+	}
+	if _, err := os.Stat("assets/css/style.css"); err != nil {
+		return nil, fmt.Errorf("assets/css/style.css not found")
+	}
+
+	buildTailwind := func() error {
+		cmd := exec.Command(bin, "-i", "./assets/css/style.css", "-o", "./public/style.css")
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	}
+
+	// Initial build so CSS exists immediately.
+	if err := buildTailwind(); err != nil {
+		return nil, fmt.Errorf("tailwind build: %w", err)
+	}
+
+	stopCh := make(chan struct{})
+	var once sync.Once
+	stop := func() { once.Do(func() { close(stopCh) }) }
+
+	// Watch source files ourselves (more reliable than tailwind --watch across environments).
+	go func() {
+		last := tailwindSourceSnapshot()
+		ticker := time.NewTicker(700 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				cur := tailwindSourceSnapshot()
+				if cur == last {
+					continue
+				}
+				last = cur
+				if err := buildTailwind(); err != nil {
+					fmt.Fprintf(os.Stderr, "Tailwind rebuild failed: %v\n", err)
+				}
+			}
+		}
+	}()
+
+	fmt.Fprintln(os.Stderr, "Tailwind: watching assets/ and views/ for CSS rebuilds")
+	return stop, nil
+}
+
+func tailwindSourceSnapshot() string {
+	h := sha256.New()
+	for _, root := range []string{"assets/css", "assets/js", "views"} {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			switch filepath.Ext(path) {
+			case ".css", ".html", ".js":
+			default:
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+			fmt.Fprintln(h, path)
+			h.Write(b)
+			return nil
+		})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func defaultSessionDir() string {
@@ -213,13 +353,81 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+
+	tmpl := s.templates
+	if s.dev {
+		var err error
+		tmpl, err = parseTemplates(true)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+
 	data := map[string]any{
 		"Model":      s.modelName,
 		"ConfigPath": s.configPath,
+		"Dev":        s.dev,
 	}
-	if err := s.templates.ExecuteTemplate(w, "index.html", data); err != nil {
+	if err := tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) handleDevReload(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	last := devSnapshot()
+	fmt.Fprintf(w, "data: ready\n\n")
+	flusher.Flush()
+
+	ticker := time.NewTicker(700 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			cur := devSnapshot()
+			if cur != last {
+				last = cur
+				fmt.Fprintf(w, "data: reload\n\n")
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+func devSnapshot() string {
+	h := sha256.New()
+	for _, root := range []string{"views", "public", "assets"} {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			switch filepath.Ext(path) {
+			case ".html", ".css", ".js":
+			default:
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+			fmt.Fprintln(h, path)
+			h.Write(b)
+			return nil
+		})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +627,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	var tools []ToolDef
 	var executor *ToolExecutor
 	if cfg.toolsEnabled() {
-		tools = toolDefinitions()
+		tools = toolDefinitions(cfg.webToolsEnabled(), cfg.webSearchEnabled())
 		executor = newToolExecutor(cfg)
 	}
 
